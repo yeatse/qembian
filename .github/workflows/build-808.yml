@@ -84,6 +84,8 @@ jobs:
         run: |
           # composition (gcebe) needs the Symbian^3 SDK import libraries and is done on the run host;
           # device.py build stops there, after kernel-side.img is written
+          # the base syborg baseport exports epoc32/rom/syborg/* that the derived variants' ROMs include
+          SYBORG_DEVICE="$DEVICE" scripts/build-syborg.sh udeb
           python3 -I tools/device.py build "$DEVICE" --kernel || true
           D=$(SYBORG_DEVICE="$DEVICE" python3 -I tools/device.py paths dir)
           ls -la "$D/kernel-side.img" || { tail -40 build/logs/device-*.txt; exit 1; }
