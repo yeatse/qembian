@@ -1,0 +1,107 @@
+name: Build Nokia 808
+
+on:
+  workflow_dispatch:
+    inputs:
+      firmware_url:
+        description: Nokia 808 RM-807 113.010.1508 data package (.exe / zip)
+        default: "https://archive.org/download/059-p-6-w-5-nokia-808-rm-807-country-variant-united-kingdom-gb-v-2-white-colo/059P6W5%20Nokia%20808%20RM-807%20Country%20Variant%20United%20Kingdom%20GB%20V2%20WHITE_COLO.exe"
+
+env:
+  DEVICE: nokia-808-rm807
+
+jobs:
+  qemu:
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            git curl ca-certificates xz-utils bzip2 patch python3 python3-venv build-essential pkg-config \
+            ninja-build flex bison libglib2.0-dev libpixman-1-dev libepoxy-dev libslirp-dev libgbm-dev \
+            libdrm-dev libavcodec-dev libavutil-dev libswresample-dev libzstd-dev zlib1g-dev libfdt-dev
+      - uses: actions/checkout@v4
+      - name: Fetch pinned QEMU and graphics sources
+        run: |
+          git config --global --add safe.directory '*'
+          mkdir -p downloads external
+          read -r _ name url pin < <(grep '^git oss.FCL.sf.os.graphics ' sources.lock)
+          git clone -q "$url" "external/$name" && git -C "external/$name" checkout -q "$pin"
+          read -r _ name url pin < <(grep '^file qemu-' sources.lock)
+          curl -fsSL --retry 5 -o "downloads/$name" "$url"
+          echo "$pin  downloads/$name" | sha256sum -c
+      - name: Build QEMU
+        run: scripts/build-qemu-modern.sh
+      - name: Package
+        run: tar -C build/qemu-modern -czf qemu-modern-install.tar.gz install
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qemu-modern-install
+          path: qemu-modern-install.tar.gz
+          retention-days: 3
+
+  rom:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get install -y -qq --no-install-recommends gcc-arm-none-eabi binutils-arm-none-eabi p7zip-full mtools dosfstools
+          df -h /
+      - uses: actions/checkout@v4
+      - name: Fetch pinned sources
+        run: scripts/fetch.sh
+      - name: Set up EPOCROOT
+        run: scripts/setup-epocroot.sh && rm -f downloads/PDK_4_0a.zip
+      - name: Build Symbian host tools
+        run: scripts/build-hosttools.sh
+      - name: Build EKA2 kernel
+        run: scripts/build-kernel.sh
+      - name: Download and import firmware
+        env:
+          FW_URL: ${{ inputs.firmware_url }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/fw/x"
+          curl -fsSL --retry 5 -o "$RUNNER_TEMP/fw/pkg.exe" "$FW_URL"
+          7z e -y -bd -o"$RUNNER_TEMP/fw/x" "$RUNNER_TEMP/fw/pkg.exe" '*.fpsx' '*.vpl' -r > /dev/null
+          rm "$RUNNER_TEMP/fw/pkg.exe"
+          python3 -I tools/fw/identify.py "$RUNNER_TEMP/fw/x"
+          python3 -I tools/fw/store.py import "$RUNNER_TEMP/fw/x"
+          rm -rf "$RUNNER_TEMP/fw"
+          python3 -I tools/fw/inventory.py --device "$DEVICE"
+      - name: Build gcebe composition backend
+        run: |
+          # import-library names from the frozen EKA2 .def files (Symbian^3 SDK .dso are not redistributable)
+          LIB="$HOME/work/Nokia_Symbian3_SDK_v1.0/epoc32/release/armv5/lib"
+          mkdir -p "$LIB"
+          cp external/oss.FCL.sf.os.kernelhwsrv/kernel/eka/eabi/euseru.def "$LIB/euser.def"
+          cp external/oss.FCL.sf.os.kernelhwsrv/halservices/hal/eabi/halu.def "$LIB/hal.def"
+          cp external/oss.FCL.sf.os.graphics/graphicshwdrivers/surfacemgr/eabi/surfacemanageru.def "$LIB/surfacemanager.def"
+          cp external/oss.FCL.sf.os.graphics/graphicscomposition/surfaceupdate/eabi/surfaceupdateserverU.def "$LIB/surfaceupdateserver.def"
+          # the blob is freestanding: arm-none-eabi stands in for GCC 14 arm-none-symbianelf
+          S="$RUNNER_TEMP/gcc14/bin"; mkdir -p "$S"
+          for t in as ld objcopy objdump nm readelf; do ln -sf "/usr/bin/arm-none-eabi-$t" "$S/arm-none-symbianelf-$t"; done
+          printf '#!/bin/sh\nexec /usr/bin/arm-none-eabi-gcc -fno-short-enums "$@"\n' > "$S/arm-none-symbianelf-gcc"
+          chmod +x "$S/arm-none-symbianelf-gcc"
+          GCC14="$RUNNER_TEMP/gcc14" src/gcebe/build.sh --device "$DEVICE"
+      - name: Compose ROM
+        run: |
+          python3 -I tools/device.py build "$DEVICE" --kernel || { tail -40 build/logs/device-*.txt; exit 1; }
+      - name: Package
+        if: always()
+        run: |
+          D=$(SYBORG_DEVICE="$DEVICE" python3 -I tools/device.py paths dir)
+          (cd "$D" && find . -type f ! -name '*.fpsx' -print0 | tar --null -czf "$GITHUB_WORKSPACE/rom-$DEVICE.tar.gz" -T -)
+          tar -czf "$GITHUB_WORKSPACE/build-logs.tar.gz" build/logs
+          ls -la "$GITHUB_WORKSPACE"/*.tar.gz
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rom-${{ env.DEVICE }}
+          path: |
+            rom-${{ env.DEVICE }}.tar.gz
+            build-logs.tar.gz
+          retention-days: 3

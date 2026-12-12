@@ -62,7 +62,7 @@ class Names:
         """{ordinal: name} for a DLL (empty when the SDK has no .dso for it)"""
         k = os.path.splitext(dll.lower())[0]
         if k not in self.cache:
-            p = self.sdk.get(k + '.dso')
+            p = self.sdk.get(k + '.dso') or self.sdk.get(k + '.def')
             self.cache[k] = dso_ordinals.load(os.path.join(self.dir, p)) if p else {}
         return self.cache[k]
 

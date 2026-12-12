@@ -14,11 +14,11 @@ glob = "RM-807_113.010.1508_79u_prd.core.fpsx"
 
 [[firmware.files]]
 role = "rofs2"                             # language pack
-glob = "RM-807_113.010.1508_04.01_Russian_*_prd.rofs2.fpsx"
+glob = "RM-807_113.010.1508_*_prd.rofs2.fpsx"
 
 [[firmware.files]]
 role = "rofs3"                             # customer variant
-glob = "RM-807_*_C00.01_*_prd.rofs3.fpsx"   # generic customer variant
+glob = "RM-807_*_prd.rofs3.fpsx"
 
 [firmware.identity]                         # filled from the inventory
 sw = { version = "113.010.1508", date = "2012-10-15", type_code = "RM-807" }   # Resource/versions/sw.txt [V]
@@ -31,7 +31,7 @@ user_window_start = 0x804B2B80             # EDISP.DLL (probe.py header) [V]
 # Starter list, media). New session drives start as a copy (docs/devices.md "User data layer").
 [[firmware.files]]
 role = "uda"
-glob = "RM-807_*_U11.01_*.uda.fpsx"
+glob = "RM-807_*.uda.fpsx"
 drive = "C"
 optional = true
 
