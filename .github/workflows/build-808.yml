@@ -14,6 +14,9 @@ jobs:
   qemu:
     runs-on: ubuntu-24.04
     container: ubuntu:26.04
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Install build dependencies
         run: |
