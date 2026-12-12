@@ -7,11 +7,45 @@ on:
         description: Nokia 808 RM-807 113.010.1508 data package (.exe / zip)
         default: "https://archive.org/download/059-p-6-w-5-nokia-808-rm-807-country-variant-united-kingdom-gb-v-2-white-colo/059P6W5%20Nokia%20808%20RM-807%20Country%20Variant%20United%20Kingdom%20GB%20V2%20WHITE_COLO.exe"
 
+      only_toolchain:
+        description: Build only the GCC 14 symbianelf toolchain + elf2e32_next
+        type: boolean
+        default: false
+
 env:
   DEVICE: nokia-808-rm807
 
 jobs:
+  toolchain:
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    timeout-minutes: 300
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            build-essential curl ca-certificates xz-utils bzip2 texinfo bison flex python3 git patch \
+            libgmp-dev libmpfr-dev libmpc-dev libisl-dev zlib1g-dev
+      - uses: actions/checkout@v4
+      - name: Build GCC 14 arm-none-symbianelf and elf2e32_next
+        run: |
+          mkdir -p /src/patches && cp -r patches/elf2e32_next /src/patches/
+          eval "$(grep -E '^ARG (BINUTILS|GCC|ELF2E32)_' container/Containerfile.modern | sed 's/^ARG /export /')"
+          bash container/build-symbian-toolchain.sh gcc
+          bash container/build-symbian-toolchain.sh elf2e32
+          tar -C /opt -czf "$GITHUB_WORKSPACE/symbian-toolchain.tar.gz" symbianelf elf2e32
+      - uses: actions/upload-artifact@v4
+        with:
+          name: symbian-toolchain
+          path: symbian-toolchain.tar.gz
+          retention-days: 3
+
   qemu:
+    if: ${{ !inputs.only_toolchain }}
     runs-on: ubuntu-24.04
     container: ubuntu:26.04
     defaults:
@@ -46,6 +80,7 @@ jobs:
           retention-days: 3
 
   rom:
+    if: ${{ !inputs.only_toolchain }}
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:
